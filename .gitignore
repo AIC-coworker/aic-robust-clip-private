@@ -1,0 +1,64 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+credentials*
+secrets*
+
+# Competition data and all data-derived artifacts
+data/
+models/
+artifacts/
+private/
+datasets/
+outputs/
+runs/
+logs/
+wandb/
+lightning_logs/
+*.zip
+*.7z
+*.rar
+*.tar
+*.tar.gz
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.bin
+*.npy
+*.npz
+*.parquet
+*.csv
+*.tsv
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.bmp
+*.gif
+
+# Python and local tooling
+.venv/
+.runtime/
+.bootstrap/
+.cache/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.idea/
+.vscode/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local handoff/status documents may contain machine or artifact metadata
+HANDOFF*
+PROJECT_STATUS*

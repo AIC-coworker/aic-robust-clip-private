@@ -1,0 +1,25 @@
+project:
+  name: aic-robust-clip
+  seed: 2026
+
+paths:
+  model: ${AIC_PRIVATE_ROOT}/models/openai-clip-vit-base-patch32
+  train: ${AIC_PRIVATE_ROOT}/data/initial/train
+  test: ${AIC_PRIVATE_ROOT}/data/initial/test
+  artifacts: ${AIC_PRIVATE_ROOT}/artifacts
+
+model:
+  backbone: openai/clip-vit-base-patch32
+  num_classes: 500
+  image_size: 224
+  freeze_text_encoder: true
+  initial_strategy: frozen_visual_linear_head
+
+training:
+  precision: bf16
+  batch_size: 32
+  gradient_accumulation_steps: 4
+  num_workers: 2
+  epochs: 10
+  learning_rate: 0.001
+  weight_decay: 0.0001

@@ -1,0 +1,40 @@
+project:
+  name: cosine-only-ablation
+  seed: 2026
+
+paths:
+  train_features: ${AIC_PRIVATE_ROOT}/artifacts/features/train_clip_vit_b32.pt
+  test_features: ${AIC_PRIVATE_ROOT}/artifacts/features/test_clip_vit_b32.pt
+  checkpoint: ${AIC_PRIVATE_ROOT}/artifacts/checkpoints/cosine_only_head.pt
+  trust_cache: ${AIC_PRIVATE_ROOT}/artifacts/trust/cosine_only_diagnostic.pt
+  prediction: ${AIC_PRIVATE_ROOT}/artifacts/predictions/pred_results_cosine_only.csv
+  submission: ${AIC_PRIVATE_ROOT}/artifacts/submissions/pred_results_cosine_only.zip
+
+trust:
+  core_fraction: 0.30
+  min_core_per_class: 20
+  prototypes_per_class: 2
+  kmeans_iterations: 8
+  own_weight: 0.50
+  margin_weight: 0.50
+  trust_center: 0.0
+  trust_temperature: 1.0
+  min_trust: 0.05
+  score_chunk_size: 4096
+
+model:
+  initial_scale: 10.0
+  init_from_prototypes: false
+
+training:
+  use_trust_weights: false
+  validation_fraction: 0.10
+  epochs: 40
+  batch_size: 1024
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  label_smoothing: 0.10
+  class_balance_power: 0.0
+  max_class_weight: 1.0
+  patience: 8
+  num_workers: 0

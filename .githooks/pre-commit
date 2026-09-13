@@ -1,0 +1,3 @@
+#!/usr/bin/env sh
+set -eu
+python scripts/privacy_audit.py --staged
