@@ -57,6 +57,9 @@ Use a short-lived branch and pull request for every change. Record only
 aggregate experiment metrics; never paste dataset samples or sample identifiers
 into commits, issues, pull requests, or logs.
 
+See [COLLABORATION.md](COLLABORATION.md) for the current personal-account
+workflow and its GitHub Free enforcement limitation.
+
 ## Current method
 
 Stage 1 uses normalized CLIP image features, a cosine classifier, classwise
