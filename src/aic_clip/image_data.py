@@ -17,16 +17,22 @@ def build_eval_transform(
     image_mean: tuple[float, float, float],
     image_std: tuple[float, float, float],
     image_size: int = 224,
+    flip: bool = False,
 ) -> transforms.Compose:
-    """Deterministic transform matching CLIPImageProcessor preprocessing."""
-    return transforms.Compose(
-        [
-            transforms.Resize(image_size, interpolation=InterpolationMode.BICUBIC),
-            transforms.CenterCrop(image_size),
-            transforms.ToTensor(),
-            transforms.Normalize(image_mean, image_std),
-        ]
-    )
+    """Deterministic transform matching CLIPImageProcessor preprocessing.
+
+    ``flip=True`` adds a deterministic horizontal flip for test-time
+    augmentation views.
+    """
+    operations: list = [
+        transforms.Resize(image_size, interpolation=InterpolationMode.BICUBIC),
+        transforms.CenterCrop(image_size),
+    ]
+    if flip:
+        operations.append(transforms.RandomHorizontalFlip(1.0))
+    operations.append(transforms.ToTensor())
+    operations.append(transforms.Normalize(image_mean, image_std))
+    return transforms.Compose(operations)
 
 
 def build_train_transform(
@@ -36,23 +42,36 @@ def build_train_transform(
     scale_min: float = 0.5,
     scale_max: float = 1.0,
     horizontal_flip: float = 0.5,
+    randaugment_num_ops: int = 0,
+    randaugment_magnitude: int = 7,
+    random_erasing: float = 0.0,
 ) -> transforms.Compose:
-    """Random-resized-crop + flip augmentation for robust fine-tuning."""
+    """Random-resized-crop + flip augmentation, with optional RandAugment and
+    random erasing for robust fine-tuning."""
     if not 0.0 < scale_min <= scale_max <= 1.0:
         raise ValueError("Require 0 < scale_min <= scale_max <= 1")
-    return transforms.Compose(
-        [
-            transforms.RandomResizedCrop(
-                image_size,
-                scale=(scale_min, scale_max),
-                ratio=(3.0 / 4.0, 4.0 / 3.0),
-                interpolation=InterpolationMode.BICUBIC,
-            ),
-            transforms.RandomHorizontalFlip(horizontal_flip),
-            transforms.ToTensor(),
-            transforms.Normalize(image_mean, image_std),
-        ]
-    )
+    operations: list = [
+        transforms.RandomResizedCrop(
+            image_size,
+            scale=(scale_min, scale_max),
+            ratio=(3.0 / 4.0, 4.0 / 3.0),
+            interpolation=InterpolationMode.BICUBIC,
+        ),
+        transforms.RandomHorizontalFlip(horizontal_flip),
+    ]
+    if randaugment_num_ops > 0:
+        operations.append(
+            transforms.RandAugment(
+                num_ops=randaugment_num_ops, magnitude=randaugment_magnitude
+            )
+        )
+    operations.append(transforms.ToTensor())
+    if random_erasing > 0.0:
+        operations.append(
+            transforms.RandomErasing(p=random_erasing, value="random")
+        )
+    operations.append(transforms.Normalize(image_mean, image_std))
+    return transforms.Compose(operations)
 
 
 class IndexedImageDataset(Dataset[tuple[torch.Tensor, int, int]]):
