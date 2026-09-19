@@ -459,6 +459,15 @@ def main() -> None:
         temporary.replace(output)
         return output
 
+    elr_lambda = float(training.get("elr_lambda", 0.0))
+    elr_beta = float(training.get("elr_beta", 0.7))
+    elr_alpha = float(training.get("elr_alpha", 0.5))
+    elr_start_epoch = int(training.get("elr_start_epoch", 1))
+    history = None
+    if elr_lambda > 0:
+        history = torch.zeros(len(items), num_classes, dtype=torch.float32, device=device)
+        print(f"elr_lambda={elr_lambda} elr_beta={elr_beta} elr_alpha={elr_alpha}")
+
     for epoch in range(1, epochs + 1):
         model.train()
         head.train()
@@ -479,9 +488,24 @@ def main() -> None:
                     model, pixels, interpolate_pos_encoding=interpolate_pos_encoding
                 )
                 logits = head(features).float()
-                loss, _ = weighted_cross_entropy(
+                ce_loss, _ = weighted_cross_entropy(
                     logits, batch_labels, weights, label_smoothing
                 )
+                loss = ce_loss
+            if history is not None and epoch >= elr_start_epoch:
+                with torch.no_grad():
+                    prob = torch.softmax(logits.detach().float(), dim=1)
+                    index = dataset_index.to(device)
+                    hist = history[index]
+                    onehot = torch.zeros_like(prob).scatter_(
+                        1, batch_labels.unsqueeze(1), 1.0
+                    )
+                    target = (1.0 - elr_alpha) * onehot + elr_alpha * hist
+                    target = target / target.sum(dim=1, keepdim=True).clamp_min(1e-12)
+                    inner = (target * prob).sum(dim=1).clamp(max=1.0 - 1e-6)
+                    elr_loss = -torch.log(1.0 - inner).mean()
+                    history[index] = elr_beta * hist + (1.0 - elr_beta) * prob
+                loss = loss + elr_lambda * elr_loss
             loss.backward()
             torch.nn.utils.clip_grad_norm_(
                 [p for p in model.parameters() if p.requires_grad]
@@ -499,7 +523,7 @@ def main() -> None:
                         ema_state[f"head.{name}"].mul_(ema_decay).add_(
                             parameter.detach(), alpha=1.0 - ema_decay
                         )
-            loss_sum += float(loss.detach()) * float(weights.sum())
+            loss_sum += float(ce_loss.detach()) * float(weights.sum())
             weight_sum += float(weights.sum())
             seen += len(batch_labels)
             last_mark = time.time()
