@@ -21,7 +21,7 @@ for _variable in (
 import numpy as np
 import torch
 import yaml
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, WeightedRandomSampler
 from transformers import CLIPImageProcessor
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -161,6 +161,7 @@ def evaluate(
     num_classes: int,
     amp_enabled: bool,
     interpolate_pos_encoding: bool = False,
+    adjust_bias: torch.Tensor | None = None,
 ) -> tuple[float, float]:
     model.eval()
     head.eval()
@@ -174,6 +175,8 @@ def evaluate(
                 model, pixels, interpolate_pos_encoding=interpolate_pos_encoding
             )
             logits = head(features).float()
+        if adjust_bias is not None:
+            logits = logits + adjust_bias
         predictions = logits.argmax(dim=1)
         batch_correct = predictions.eq(labels)
         total += torch.bincount(labels.cpu(), minlength=num_classes)
@@ -301,11 +304,27 @@ def main() -> None:
     )
     generator = torch.Generator().manual_seed(seed)
     num_workers = int(training.get("num_workers", 4))
+    class_balance_power = float(training.get("class_balance_power", 0.0))
+    train_sampler = None
+    if class_balance_power > 0:
+        counts = torch.bincount(
+            full_labels[train_indices], minlength=num_classes
+        ).float()
+        per_class = (1.0 / counts.clamp_min(1)).pow(class_balance_power)
+        weights = per_class[full_labels[train_indices]]
+        train_sampler = WeightedRandomSampler(
+            weights.double(), num_samples=len(train_indices), replacement=True
+        )
+        print(
+            f"class_balance_power={class_balance_power} "
+            f"(balanced re-sampling enabled)"
+        )
     train_loader = DataLoader(
         train_dataset,
         batch_size=int(training["batch_size"]),
-        shuffle=True,
-        generator=generator,
+        shuffle=train_sampler is None,
+        sampler=train_sampler,
+        generator=generator if train_sampler is None else None,
         num_workers=num_workers,
         pin_memory=True,
         drop_last=False,
@@ -416,6 +435,19 @@ def main() -> None:
     sample_weight_tensor = torch.ones(len(items), dtype=torch.float32)
     sample_weight_tensor[train_indices] = sample_weights
 
+    logit_adjust_tau = float(training.get("logit_adjust_tau", 0.0))
+    adjust_bias = None
+    if logit_adjust_tau > 0:
+        prior_counts = torch.bincount(
+            full_labels[train_indices], minlength=num_classes
+        ).float()
+        prior = prior_counts / prior_counts.sum()
+        adjust_bias = (
+            logit_adjust_tau * torch.log(prior.clamp_min(1e-12))
+        ).to(device)
+        adjust_bias = adjust_bias - adjust_bias.mean()
+        print(f"logit_adjust_tau={logit_adjust_tau}")
+
     epochs = args.epochs if args.epochs is not None else int(training["epochs"])
     label_smoothing = float(training["label_smoothing"])
     grad_clip = float(training.get("grad_clip", 1.0))
@@ -488,6 +520,8 @@ def main() -> None:
                     model, pixels, interpolate_pos_encoding=interpolate_pos_encoding
                 )
                 logits = head(features).float()
+                if adjust_bias is not None:
+                    logits = logits + adjust_bias
                 ce_loss, _ = weighted_cross_entropy(
                     logits, batch_labels, weights, label_smoothing
                 )
@@ -540,6 +574,7 @@ def main() -> None:
                 num_classes,
                 amp_enabled,
                 interpolate_pos_encoding,
+                adjust_bias=adjust_bias,
             )
         ema_acc = ema_macro = float("nan")
         if ema_decay > 0 and validation_loader is not None:
@@ -564,6 +599,7 @@ def main() -> None:
                 num_classes,
                 amp_enabled,
                 interpolate_pos_encoding,
+                adjust_bias=adjust_bias,
             )
             with torch.no_grad():
                 for name, parameter in backbone_params.items():
