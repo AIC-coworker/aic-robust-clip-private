@@ -21,7 +21,7 @@ for _variable in (
 import numpy as np
 import torch
 import yaml
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, WeightedRandomSampler
 from transformers import CLIPImageProcessor
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -161,6 +161,7 @@ def evaluate(
     num_classes: int,
     amp_enabled: bool,
     interpolate_pos_encoding: bool = False,
+    adjust_bias: torch.Tensor | None = None,
 ) -> tuple[float, float]:
     model.eval()
     head.eval()
@@ -174,6 +175,8 @@ def evaluate(
                 model, pixels, interpolate_pos_encoding=interpolate_pos_encoding
             )
             logits = head(features).float()
+        if adjust_bias is not None:
+            logits = logits + adjust_bias
         predictions = logits.argmax(dim=1)
         batch_correct = predictions.eq(labels)
         total += torch.bincount(labels.cpu(), minlength=num_classes)
@@ -301,11 +304,27 @@ def main() -> None:
     )
     generator = torch.Generator().manual_seed(seed)
     num_workers = int(training.get("num_workers", 4))
+    class_balance_power = float(training.get("class_balance_power", 0.0))
+    train_sampler = None
+    if class_balance_power > 0:
+        counts = torch.bincount(
+            full_labels[train_indices], minlength=num_classes
+        ).float()
+        per_class = (1.0 / counts.clamp_min(1)).pow(class_balance_power)
+        weights = per_class[full_labels[train_indices]]
+        train_sampler = WeightedRandomSampler(
+            weights.double(), num_samples=len(train_indices), replacement=True
+        )
+        print(
+            f"class_balance_power={class_balance_power} "
+            f"(balanced re-sampling enabled)"
+        )
     train_loader = DataLoader(
         train_dataset,
         batch_size=int(training["batch_size"]),
-        shuffle=True,
-        generator=generator,
+        shuffle=train_sampler is None,
+        sampler=train_sampler,
+        generator=generator if train_sampler is None else None,
         num_workers=num_workers,
         pin_memory=True,
         drop_last=False,
@@ -416,10 +435,47 @@ def main() -> None:
     sample_weight_tensor = torch.ones(len(items), dtype=torch.float32)
     sample_weight_tensor[train_indices] = sample_weights
 
+    logit_adjust_tau = float(training.get("logit_adjust_tau", 0.0))
+    adjust_bias = None
+    if logit_adjust_tau > 0:
+        prior_counts = torch.bincount(
+            full_labels[train_indices], minlength=num_classes
+        ).float()
+        prior = prior_counts / prior_counts.sum()
+        adjust_bias = (
+            logit_adjust_tau * torch.log(prior.clamp_min(1e-12))
+        ).to(device)
+        adjust_bias = adjust_bias - adjust_bias.mean()
+        print(f"logit_adjust_tau={logit_adjust_tau}")
+
     epochs = args.epochs if args.epochs is not None else int(training["epochs"])
     label_smoothing = float(training["label_smoothing"])
     grad_clip = float(training.get("grad_clip", 1.0))
     patience = int(training["patience"])
+
+    lr_schedule = str(training.get("lr_schedule", "constant")).lower()
+    scheduler = None
+    if lr_schedule == "cosine":
+        import math as _math
+
+        min_lr_ratio = float(training.get("min_lr_ratio", 0.1))
+        warmup_steps = int(training.get("warmup_steps", 0))
+        total_steps = max(1, epochs * len(train_loader))
+
+        def _lr_lambda(step: int) -> float:
+            if warmup_steps > 0 and step < warmup_steps:
+                return float(step + 1) / float(warmup_steps)
+            progress = (step - warmup_steps) / max(1, total_steps - warmup_steps)
+            progress = min(1.0, max(0.0, progress))
+            return min_lr_ratio + (1.0 - min_lr_ratio) * 0.5 * (
+                1.0 + _math.cos(_math.pi * progress)
+            )
+
+        scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, _lr_lambda)
+        print(
+            f"lr_schedule=cosine min_lr_ratio={min_lr_ratio} "
+            f"warmup_steps={warmup_steps} total_steps={total_steps}"
+        )
     best = {"accuracy": -1.0, "macro": -1.0, "epoch": 0, "raw": None, "ema": None}
     patience_left = patience
     metrics: list[dict[str, float]] = []
@@ -459,6 +515,15 @@ def main() -> None:
         temporary.replace(output)
         return output
 
+    elr_lambda = float(training.get("elr_lambda", 0.0))
+    elr_beta = float(training.get("elr_beta", 0.7))
+    elr_alpha = float(training.get("elr_alpha", 0.5))
+    elr_start_epoch = int(training.get("elr_start_epoch", 1))
+    history = None
+    if elr_lambda > 0:
+        history = torch.zeros(len(items), num_classes, dtype=torch.float32, device=device)
+        print(f"elr_lambda={elr_lambda} elr_beta={elr_beta} elr_alpha={elr_alpha}")
+
     for epoch in range(1, epochs + 1):
         model.train()
         head.train()
@@ -479,9 +544,26 @@ def main() -> None:
                     model, pixels, interpolate_pos_encoding=interpolate_pos_encoding
                 )
                 logits = head(features).float()
-                loss, _ = weighted_cross_entropy(
+                if adjust_bias is not None:
+                    logits = logits + adjust_bias
+                ce_loss, _ = weighted_cross_entropy(
                     logits, batch_labels, weights, label_smoothing
                 )
+                loss = ce_loss
+            if history is not None and epoch >= elr_start_epoch:
+                with torch.no_grad():
+                    prob = torch.softmax(logits.detach().float(), dim=1)
+                    index = dataset_index.to(device)
+                    hist = history[index]
+                    onehot = torch.zeros_like(prob).scatter_(
+                        1, batch_labels.unsqueeze(1), 1.0
+                    )
+                    target = (1.0 - elr_alpha) * onehot + elr_alpha * hist
+                    target = target / target.sum(dim=1, keepdim=True).clamp_min(1e-12)
+                    inner = (target * prob).sum(dim=1).clamp(max=1.0 - 1e-6)
+                    elr_loss = -torch.log(1.0 - inner).mean()
+                    history[index] = elr_beta * hist + (1.0 - elr_beta) * prob
+                loss = loss + elr_lambda * elr_loss
             loss.backward()
             torch.nn.utils.clip_grad_norm_(
                 [p for p in model.parameters() if p.requires_grad]
@@ -489,6 +571,8 @@ def main() -> None:
                 grad_clip,
             )
             optimizer.step()
+            if scheduler is not None:
+                scheduler.step()
             if ema_decay > 0:
                 with torch.no_grad():
                     for name, parameter in backbone_params.items():
@@ -499,7 +583,7 @@ def main() -> None:
                         ema_state[f"head.{name}"].mul_(ema_decay).add_(
                             parameter.detach(), alpha=1.0 - ema_decay
                         )
-            loss_sum += float(loss.detach()) * float(weights.sum())
+            loss_sum += float(ce_loss.detach()) * float(weights.sum())
             weight_sum += float(weights.sum())
             seen += len(batch_labels)
             last_mark = time.time()
@@ -516,6 +600,7 @@ def main() -> None:
                 num_classes,
                 amp_enabled,
                 interpolate_pos_encoding,
+                adjust_bias=adjust_bias,
             )
         ema_acc = ema_macro = float("nan")
         if ema_decay > 0 and validation_loader is not None:
@@ -540,6 +625,7 @@ def main() -> None:
                 num_classes,
                 amp_enabled,
                 interpolate_pos_encoding,
+                adjust_bias=adjust_bias,
             )
             with torch.no_grad():
                 for name, parameter in backbone_params.items():

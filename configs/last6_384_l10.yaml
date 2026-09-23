@@ -1,0 +1,62 @@
+project:
+  name: coretrust-clip-last6-384-l10
+  seed: 2026
+
+paths:
+  model: ${AIC_PRIVATE_ROOT}/models/openai-clip-vit-base-patch32
+  train_data: ${AIC_PRIVATE_ROOT}/data/initial/train
+  train_data_cached: ${AIC_PRIVATE_ROOT}/artifacts/image_cache/train_384
+  test_data: ${AIC_PRIVATE_ROOT}/data/initial/test
+  test_data_cached: ${AIC_PRIVATE_ROOT}/artifacts/image_cache/test_384
+  train_features: ${AIC_PRIVATE_ROOT}/artifacts/features/train_clip_vit_b32.pt
+  test_features: ${AIC_PRIVATE_ROOT}/artifacts/features/test_clip_vit_b32.pt
+  checkpoint: ${AIC_PRIVATE_ROOT}/artifacts/checkpoints/coretrust_last6_384_l10.pt
+  prediction: ${AIC_PRIVATE_ROOT}/artifacts/predictions/pred_results_coretrust_last6_384_l10.csv
+  submission: ${AIC_PRIVATE_ROOT}/artifacts/submissions/pred_results_coretrust_last6_384_l10.zip
+  metrics: ${AIC_PRIVATE_ROOT}/artifacts/logs/coretrust_last6_384_l10_metrics.json
+
+trust:
+  cache_path: ${AIC_PRIVATE_ROOT}/artifacts/trust/coretrust_stage1.pt
+  core_fraction: 0.30
+  min_core_per_class: 20
+  prototypes_per_class: 2
+  kmeans_iterations: 8
+  own_weight: 0.50
+  margin_weight: 0.50
+  trust_center: 0.0
+  trust_temperature: 1.0
+  min_trust: 0.05
+  score_chunk_size: 4096
+
+model:
+  image_size: 384
+  initial_scale: 10.0
+
+finetune:
+  last_n: 10
+  include_projection: true
+  include_post_layernorm: true
+  include_position_embedding: true
+
+training:
+  precision: bf16
+  validation_fraction: 0.10
+  epochs: 6
+  batch_size: 20
+  backbone_lr: 0.00001
+  head_lr: 0.0002
+  layer_decay: 0.8
+  weight_decay: 0.0001
+  label_smoothing: 0.10
+  trust_weight_floor: 0.5
+  grad_clip: 1.0
+  aug_scale_min: 0.5
+  aug_scale_max: 1.0
+  aug_hflip: 0.5
+  randaugment_num_ops: 2
+  randaugment_magnitude: 5
+  random_erasing: 0.05
+  ema_decay: 0.0
+  patience: 3
+  num_workers: 4
+  pil_draft_size: 384
