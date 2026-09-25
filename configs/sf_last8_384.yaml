@@ -1,0 +1,59 @@
+project:
+  name: fusai-last8-384
+  seed: 2026
+paths:
+  model: ${AIC_PRIVATE_ROOT}/models/openai-clip-vit-base-patch32
+  train_data: ${AIC_PRIVATE_ROOT}/fusai_data/train/train
+  train_data_cached: ${AIC_PRIVATE_ROOT}/artifacts/image_cache_sf/train_384
+  test_data: ${AIC_PRIVATE_ROOT}/fusai_data/test/test
+  test_data_cached: ${AIC_PRIVATE_ROOT}/artifacts/image_cache_sf/test_384
+  checkpoint: ${AIC_PRIVATE_ROOT}/artifacts/checkpoints/fusai_last8_384.pt
+  prediction: ${AIC_PRIVATE_ROOT}/artifacts/predictions/pred_results_fusai_last8_384.csv
+  submission: ${AIC_PRIVATE_ROOT}/artifacts/submissions/pred_results_fusai_last8_384.zip
+  metrics: ${AIC_PRIVATE_ROOT}/artifacts/logs/fusai_last8_384_metrics.json
+trust:
+  cache_path: ""
+  core_fraction: 0.30
+  min_core_per_class: 20
+  prototypes_per_class: 2
+  kmeans_iterations: 8
+  own_weight: 0.50
+  margin_weight: 0.50
+  trust_center: 0.0
+  trust_temperature: 1.0
+  min_trust: 0.05
+  score_chunk_size: 4096
+model:
+  image_size: 384
+  initial_scale: 10.0
+finetune:
+  last_n: 8
+  include_projection: true
+  include_post_layernorm: true
+  include_position_embedding: true
+training:
+  precision: bf16
+  validation_fraction: 0.05
+  epochs: 5
+  batch_size: 20
+  backbone_lr: 0.00001
+  head_lr: 0.0002
+  layer_decay: 0.8
+  weight_decay: 0.0001
+  label_smoothing: 0.10
+  use_trust_weights: false
+  lr_schedule: cosine
+  min_lr_ratio: 0.05
+  warmup_steps: 300
+  class_balance_power: 0.0
+  grad_clip: 1.0
+  aug_scale_min: 0.5
+  aug_scale_max: 1.0
+  aug_hflip: 0.5
+  randaugment_num_ops: 2
+  randaugment_magnitude: 5
+  random_erasing: 0.05
+  ema_decay: 0.0
+  patience: 3
+  num_workers: 4
+  pil_draft_size: 384

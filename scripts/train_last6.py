@@ -214,14 +214,6 @@ def main() -> None:
         device.type == "cuda" and str(training.get("precision", "bf16")) == "bf16"
     )
 
-    payload = torch.load(
-        Path(paths["train_features"]), map_location="cpu", weights_only=False
-    )
-    full_labels = payload["labels"].long()
-    cached_filenames = list(payload["filenames"])
-    class_ids = payload["class_ids"]
-    num_classes = len(class_ids)
-
     cached_train = paths.get("train_data_cached")
     if cached_train and Path(cached_train).exists():
         data_root = Path(cached_train)
@@ -231,10 +223,26 @@ def main() -> None:
         data_source = "original_images"
     print(f"train_data_source={data_source} root={data_root}")
     items, item_class_ids = collect_train_items(data_root)
-    if item_class_ids != list(class_ids):
-        raise ValueError("Class id order differs from the cached feature payload")
-    if [item.path.name for item in items] != cached_filenames:
-        raise ValueError("Image order differs from the cached feature payload")
+    class_ids = list(item_class_ids)
+    num_classes = len(class_ids)
+
+    features_path = Path(paths["train_features"]) if paths.get("train_features") else None
+    payload = None
+    if features_path is not None and features_path.exists():
+        payload = torch.load(features_path, map_location="cpu", weights_only=False)
+        full_labels = payload["labels"].long()
+        if list(payload["class_ids"]) != class_ids:
+            raise ValueError("Class id order differs from the cached feature payload")
+        if [item.path.name for item in items] != list(payload["filenames"]):
+            raise ValueError("Image order differs from the cached feature payload")
+        print(f"feature_payload={features_path}")
+    else:
+        full_labels = torch.tensor(
+            [int(item.label) for item in items], dtype=torch.int64
+        )
+        print("feature_payload=(none; labels derived from folder structure)")
+    if len(items) != len(full_labels):
+        raise ValueError("Item and label counts differ")
 
     if args.full_data:
         train_indices = torch.arange(len(full_labels), dtype=torch.int64)
@@ -252,17 +260,25 @@ def main() -> None:
             validation_indices, full_labels, args.limit_val
         )
 
-    full_features = l2_normalize(payload["features"].float())
-    trust, trust_source = resolve_trust(
-        config,
-        full_features[train_indices],
-        full_labels[train_indices],
-        num_classes,
-        train_indices,
-    )
-    sample_weights = normalize_weights(
-        trust_sample_weights(trust, float(training.get("trust_weight_floor", 0.5)))
-    )
+    use_trust = bool(training.get("use_trust_weights", True))
+    if use_trust and payload is not None:
+        full_features = l2_normalize(payload["features"].float())
+        trust, trust_source = resolve_trust(
+            config,
+            full_features[train_indices],
+            full_labels[train_indices],
+            num_classes,
+            train_indices,
+        )
+        sample_weights = normalize_weights(
+            trust_sample_weights(
+                trust, float(training.get("trust_weight_floor", 0.5))
+            )
+        )
+    else:
+        trust = torch.ones(len(train_indices))
+        trust_source = "disabled (no trust weighting)"
+        sample_weights = torch.ones(len(train_indices))
 
     print(
         f"tag={tag} samples={len(items)} train={len(train_indices)} "
